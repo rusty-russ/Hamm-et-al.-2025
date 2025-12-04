@@ -1,0 +1,1301 @@
+---
+title: "Additional Stats -- Alyssa Paper"
+author: "Austin Russell"
+date: "2025-11-18"
+output: html_document
+---
+
+#importing all of the data into r studio from excel 
+```{r}
+library(readxl)
+
+sheet_names <- excel_sheets("/Users/russ/Desktop/UC_Gross/Paper for Alyssa/Clearing and Staining Final Data.xlsx")
+
+all_sheets <- lapply(sheet_names, function(sheet) {
+  read_excel("/Users/russ/Desktop/UC_Gross/Paper for Alyssa/Clearing and Staining Final Data.xlsx", sheet = sheet)
+})
+names(all_sheets) <- sheet_names
+
+
+final_compiled<-all_sheets$`Final Data Compiled`
+
+
+#adding population identification as its own column 
+library(dplyr)
+
+final_compiled$population <- case_when(
+  substr(final_compiled$`Specimen Number`, 1, 1) == "M" ~ "Molino",
+  substr(final_compiled$`Specimen Number`, 1, 1) == "S" ~ "Surface",
+  substr(final_compiled$`Specimen Number`, 1, 1) == "T" ~ "Tinaja",
+  substr(final_compiled$`Specimen Number`, 1, 1) == "P" ~ "Pachon",
+  TRUE ~ NA_character_
+)
+
+desktop_path <- file.path(Sys.getenv("HOME"), "Desktop", "final_compiled.csv")
+write.csv(final_compiled, file = desktop_path, row.names = FALSE)
+
+```
+
+#compiling all of the extra data into the main spreadsheet 
+```{r}
+library(dplyr)
+
+# Create the characterization lookup table
+char_lookup <- c(
+  "1" = "1/2",
+  "2" = "3/4",
+  "3" = "4/5",
+  "4" = "5/6",
+  "5" = "3/4/5",
+  "6" = "4/5/6",
+  "7" = "3/4/5/6",
+  "8" = "1/2+3/4",
+  "9" = "1/2+4/5",
+  "10" = "1/2+5/6",
+  "11" = "3/4+5/6",
+  "12" = "1/2+3/4/5",
+  "13" = "1/2+4/5/6",
+  "14" = "1/2+3/4/5/6",
+  "15" = "1/2+3/4+5/6",
+  "16" = "No Fusions",
+  "17" = "1/2 No S06",
+  "18" = "3/4 No S06",
+  "19" = "4/5 No S06",
+  "20" = "3/4/5 No S06",
+  "21" = "1/2+3/4 No S06",
+  "22" = "1/2+4/5 No S06",
+  "23" = "1/2+3/4/5 No S06",
+  "24" = "No Fusion No S06"
+)
+
+# Add phenotype columns based on characterization numbers
+final_compiled <- final_compiled %>%
+  mutate(
+    `Left Phenotype` = char_lookup[as.character(`Left Characterization`)],
+    `Right Phenotype` = char_lookup[as.character(`Right Characterization`)]
+  )
+
+# View the result
+head(final_compiled[, c("Specimen Number", "Left Characterization", "Left Phenotype", 
+                        "Right Characterization", "Right Phenotype")])
+
+
+
+```
+
+#creating a bit more clear categorization to compile all data into one dataframe still
+```{r}
+library(dplyr)
+
+# Function to categorize bone fusions
+categorize_fusions <- function(phenotype) {
+  if (is.na(phenotype)) {
+    return(list(category = NA, simple = NA))
+  }
+  
+  # Check for no fusion
+  if (grepl("No Fusion", phenotype, ignore.case = TRUE)) {
+    return(list(category = "Normal - No Fusions", simple = NA))
+  }
+  
+  # Check for compound fusions (contains "+")
+  if (grepl("\\+", phenotype)) {
+    return(list(category = "Compound Fusions", simple = "Complex"))
+  }
+  
+  # Count the number of bones fused by counting digits
+  # Remove "No SO6" or other text, keep only the fusion pattern
+  fusion_pattern <- gsub("No SO6|No S.*|\\*", "", phenotype)
+  fusion_pattern <- trimws(fusion_pattern)
+  
+  # Count how many bones are involved (count digits)
+  bone_count <- length(unique(unlist(strsplit(gsub("[^0-9]", "", fusion_pattern), ""))))
+  
+  # Categorize based on bone count
+  if (bone_count == 2) {
+    return(list(category = "Two-Bone Fusions", simple = "Simple"))
+  } else if (bone_count == 3) {
+    return(list(category = "Three-Bone Fusions", simple = "Complex"))
+  } else if (bone_count == 4) {
+    return(list(category = "Four-Bone Fusions", simple = "Complex"))
+  } else if (bone_count > 4) {
+    return(list(category = "Four-Bone Fusions", simple = "Complex"))  # Treat 5+ as 4+
+  } else {
+    return(list(category = NA, simple = NA))
+  }
+}
+
+# Apply to Left side
+left_categories <- sapply(final_compiled$`Left Phenotype`, categorize_fusions, simplify = FALSE)
+final_compiled$`Left Bone Fusion Category` <- sapply(left_categories, function(x) x$category)
+final_compiled$`Left Simple Fusion Category` <- sapply(left_categories, function(x) x$simple)
+
+# Apply to Right side
+right_categories <- sapply(final_compiled$`Right Phenotype`, categorize_fusions, simplify = FALSE)
+final_compiled$`Right Bone Fusion Category` <- sapply(right_categories, function(x) x$category)
+final_compiled$`Right Simple Fusion Category` <- sapply(right_categories, function(x) x$simple)
+
+# View results
+head(final_compiled[, c("Specimen Number", 
+                        "Left Phenotype", "Left Bone Fusion Category", "Left Simple Fusion Category",
+                        "Right Phenotype", "Right Bone Fusion Category", "Right Simple Fusion Category")])
+
+# Check the distribution
+table(final_compiled$`Left Bone Fusion Category`, useNA = "ifany")
+table(final_compiled$`Left Simple Fusion Category`, useNA = "ifany")
+table(final_compiled$`Right Bone Fusion Category`, useNA = "ifany")
+table(final_compiled$`Right Simple Fusion Category`, useNA = "ifany")
+
+
+# Create a summary table to check the logic
+verification_left <- final_compiled %>%
+  select(`Left Phenotype`, `Left Bone Fusion Category`, `Left Simple Fusion Category`) %>%
+  distinct() %>%
+  arrange(`Left Phenotype`)
+
+View(verification_left)
+
+# Do the same for right side
+verification_right <- final_compiled %>%
+  select(`Right Phenotype`, `Right Bone Fusion Category`, `Right Simple Fusion Category`) %>%
+  distinct() %>%
+  arrange(`Right Phenotype`)
+
+View(verification_right)
+
+
+
+final_compiled <- final_compiled %>%
+  mutate(
+    fusion_symmetry = case_when(
+      # Both sides have no fusions
+      `Left Bone Fusion Category` == "Normal - No Fusions" & 
+        `Right Bone Fusion Category` == "Normal - No Fusions" ~ "Symmetrical - No Fusions",
+      
+      # Both sides are Simple (two-bone fusions)
+      `Left Simple Fusion Category` == "Simple" & 
+        `Right Simple Fusion Category` == "Simple" ~ "Symmetrical - Simple",
+      
+      # Both sides are Complex (3+, 4+, or compound fusions)
+      `Left Simple Fusion Category` == "Complex" & 
+        `Right Simple Fusion Category` == "Complex" ~ "Symmetrical - Complex",
+      
+      # One side has fusion, other side doesn't
+      is.na(`Left Simple Fusion Category`) & !is.na(`Right Simple Fusion Category`) ~ "Asymmetric",
+      !is.na(`Left Simple Fusion Category`) & is.na(`Right Simple Fusion Category`) ~ "Asymmetric",
+      
+      # Different fusion types between sides
+      `Left Simple Fusion Category` != `Right Simple Fusion Category` ~ "Asymmetric",
+      
+      # Any other case
+      TRUE ~ NA_character_
+    )
+  )
+
+# View results
+head(final_compiled[, c("Specimen Number", 
+                        "Left Simple Fusion Category", 
+                        "Right Simple Fusion Category", 
+                        "fusion_symmetry")])
+
+# Check distribution
+table(final_compiled$fusion_symmetry, useNA = "ifany")
+
+# Cross-tabulation to verify logic
+table(final_compiled$`Left Simple Fusion Category`, 
+      final_compiled$`Right Simple Fusion Category`, 
+      final_compiled$fusion_symmetry, 
+      useNA = "ifany")
+
+#renaming all the columns to have _ instead of spaces so its easier to work with 
+colnames(final_compiled) <- gsub(" ", "_", colnames(final_compiled))
+
+
+
+```
+
+#now testing for the signficance between groups and within groups 
+```{r}
+#fused vs unfused in each population
+library(tidyverse)
+
+# get the fusion counts first for each population
+fusion_counts <- final_compiled %>%
+  group_by(population) %>%
+  summarise(
+    Left_Fused = sum(!is.na(Left_Simple_Fusion_Category)),
+    Left_Unfused = sum(is.na(Left_Simple_Fusion_Category)),
+    Right_Fused = sum(!is.na(Right_Simple_Fusion_Category)),
+    Right_Unfused = sum(is.na(Right_Simple_Fusion_Category)),
+    Total_n = n()
+  )
+
+print("Fusion counts by population:")
+print(fusion_counts)
+
+
+# if we want to look at combined left and right fusion 
+fusion_combined <- final_compiled %>%
+  pivot_longer(
+    cols = c(Left_Simple_Fusion_Category, Right_Simple_Fusion_Category),
+    names_to = "side",
+    values_to = "fusion_status"
+  ) %>%
+  mutate(fusion_binary = ifelse(is.na(fusion_status), "Unfused", "Fused")) %>%
+  group_by(population, fusion_binary) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_binary, values_from = count, values_fill = 0)
+
+print("\nCombined fusion counts:")
+print(fusion_combined)
+
+
+
+# chi-square test across populations
+
+# create contingency table 
+fusion_matrix <- fusion_combined %>%
+  select(population, Fused, Unfused) %>%
+  column_to_rownames("population") %>%
+  as.matrix()
+
+across_pop_test <- chisq.test(fusion_matrix)
+print(across_pop_test)
+
+#Post-hoc pairwise comparisons (Fisher's exact test)
+pairwise_results <- combn(populations, 2, function(pair) {
+  pop1_data <- fusion_combined %>% filter(population == pair[1])
+  pop2_data <- fusion_combined %>% filter(population == pair[2])
+  
+  ct <- rbind(
+    c(pop1_data$Fused, pop1_data$Unfused),
+    c(pop2_data$Fused, pop2_data$Unfused)
+  )
+  
+  test <- fisher.test(ct)
+  tibble(
+    comparison = paste(pair[1], "vs", pair[2]),
+    odds_ratio = test$estimate,
+    p_value = test$p.value,
+    significant = p_value < 0.05
+  )
+}, simplify = FALSE) %>% bind_rows()
+
+print(pairwise_results)
+```
+
+#left and right fusion significance
+```{r}
+# Prepare separate datasets for left and right
+left_fusion_data <- final_compiled %>%
+  mutate(
+    fusion_status = ifelse(is.na(Left_Simple_Fusion_Category), "Unfused", "Fused"),
+    side = "Left"
+  ) %>%
+  select(population, side, fusion_status)
+
+right_fusion_data <- final_compiled %>%
+  mutate(
+    fusion_status = ifelse(is.na(Right_Simple_Fusion_Category), "Unfused", "Fused"),
+    side = "Right"
+  ) %>%
+  select(population, side, fusion_status)
+
+#LEFT SIDE ANALYSIS
+cat("=== LEFT SIDE FUSION ANALYSIS ===\n")
+
+left_counts <- left_fusion_data %>%
+  group_by(population, fusion_status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_status, values_from = count, values_fill = 0)
+
+print("Left side fusion counts:")
+print(left_counts)
+
+# Chi-square test for left side
+left_matrix <- left_counts %>%
+  column_to_rownames("population") %>%
+  as.matrix()
+
+left_chi <- chisq.test(left_matrix)
+cat("\nChi-square test (Left side):\n")
+print(left_chi)
+
+# Pairwise comparisons for LEFT side
+cat("\n=== Pairwise comparisons - LEFT side (Fisher's exact test) ===\n")
+populations <- unique(final_compiled$population)
+
+left_pairwise <- combn(populations, 2, function(pair) {
+  pop1_data <- left_counts %>% filter(population == pair[1])
+  pop2_data <- left_counts %>% filter(population == pair[2])
+  
+  ct <- rbind(
+    c(pop1_data$Fused, pop1_data$Unfused),
+    c(pop2_data$Fused, pop2_data$Unfused)
+  )
+  
+  test <- fisher.test(ct)
+  tibble(
+    side = "Left",
+    comparison = paste(pair[1], "vs", pair[2]),
+    odds_ratio = test$estimate,
+    p_value = test$p.value,
+    ci_lower = test$conf.int[1],
+    ci_upper = test$conf.int[2]
+  )
+}, simplify = FALSE) %>% bind_rows()
+
+# Add Bonferroni correction
+left_pairwise <- left_pairwise %>%
+  mutate(
+    p_adjusted = p.adjust(p_value, method = "bonferroni"),
+    significant_unadjusted = p_value < 0.05,
+    significant_adjusted = p_adjusted < 0.05
+  )
+
+print(left_pairwise)
+
+#RIGHT SIDE ANALYSIS
+cat("\n\n=== RIGHT SIDE FUSION ANALYSIS ===\n")
+
+right_counts <- right_fusion_data %>%
+  group_by(population, fusion_status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_status, values_from = count, values_fill = 0)
+
+print("Right side fusion counts:")
+print(right_counts)
+
+# Chi-square test for right side
+right_matrix <- right_counts %>%
+  column_to_rownames("population") %>%
+  as.matrix()
+
+right_chi <- chisq.test(right_matrix)
+cat("\nChi-square test (Right side):\n")
+print(right_chi)
+
+# Pairwise comparisons for RIGHT side
+cat("\n=== Pairwise comparisons - RIGHT side (Fisher's exact test) ===\n")
+
+right_pairwise <- combn(populations, 2, function(pair) {
+  pop1_data <- right_counts %>% filter(population == pair[1])
+  pop2_data <- right_counts %>% filter(population == pair[2])
+  
+  ct <- rbind(
+    c(pop1_data$Fused, pop1_data$Unfused),
+    c(pop2_data$Fused, pop2_data$Unfused)
+  )
+  
+  test <- fisher.test(ct)
+  tibble(
+    side = "Right",
+    comparison = paste(pair[1], "vs", pair[2]),
+    odds_ratio = test$estimate,
+    p_value = test$p.value,
+    ci_lower = test$conf.int[1],
+    ci_upper = test$conf.int[2]
+  )
+}, simplify = FALSE) %>% bind_rows()
+
+# Add Bonferroni correction
+right_pairwise <- right_pairwise %>%
+  mutate(
+    p_adjusted = p.adjust(p_value, method = "bonferroni"),
+    significant_unadjusted = p_value < 0.05,
+    significant_adjusted = p_adjusted < 0.05
+  )
+
+print(right_pairwise)
+
+#COMBINED RESULTS
+cat("\n\n=== COMBINED PAIRWISE RESULTS (Left and Right) ===\n")
+combined_pairwise <- bind_rows(left_pairwise, right_pairwise)
+print(combined_pairwise)
+
+#CAVE VS SURFACE - SEPARATE BY SIDE
+cat("\n\n=== CAVE vs SURFACE - LEFT SIDE ===\n")
+
+left_cave_surface <- left_fusion_data %>%
+  mutate(group = ifelse(population %in% c("Pachon", "Tinaja", "Molino"), "Cave", "Surface")) %>%
+  group_by(group, fusion_status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_status, values_from = count, values_fill = 0)
+
+print(left_cave_surface)
+
+left_cs_matrix <- left_cave_surface %>%
+  column_to_rownames("group") %>%
+  as.matrix()
+
+left_fisher_cs <- fisher.test(left_cs_matrix)
+print(left_fisher_cs)
+
+cat("\n=== CAVE vs SURFACE - RIGHT SIDE ===\n")
+
+right_cave_surface <- right_fusion_data %>%
+  mutate(group = ifelse(population %in% c("Pachon", "Tinaja", "Molino"), "Cave", "Surface")) %>%
+  group_by(group, fusion_status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_status, values_from = count, values_fill = 0)
+
+print(right_cave_surface)
+
+right_cs_matrix <- right_cave_surface %>%
+  column_to_rownames("group") %>%
+  as.matrix()
+
+right_fisher_cs <- fisher.test(right_cs_matrix)
+print(right_fisher_cs)
+
+
+library(ggplot2)
+
+# Prepare data for plotting
+left_proportions <- left_counts %>%
+  mutate(
+    total = Fused + Unfused,
+    prop_fused = Fused / total,
+    side = "Left"
+  )
+
+right_proportions <- right_counts %>%
+  mutate(
+    total = Fused + Unfused,
+    prop_fused = Fused / total,
+    side = "Right"
+  )
+
+all_proportions <- bind_rows(left_proportions, right_proportions)
+
+# Add confidence intervals
+all_proportions <- all_proportions %>%
+  mutate(
+    ci = map2(Fused, total, ~binom.test(.x, .y, conf.level = 0.95)$conf.int),
+    ci_lower = map_dbl(ci, 1),
+    ci_upper = map_dbl(ci, 2)
+  ) %>%
+  select(-ci)
+
+# Plot by side
+p_sides <- ggplot(all_proportions, aes(x = population, y = prop_fused, fill = side)) +
+  geom_bar(stat = "identity", position = position_dodge(0.8), 
+           color = "black", width = 0.7) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                position = position_dodge(0.8), width = 0.3) +
+  facet_wrap(~side) +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0.05)) +
+  labs(
+    title = "Fusion Frequency by Population and Side",
+    x = "Population",
+    y = "Proportion Fused",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "none",
+    strip.background = element_rect(fill = "gray90", color = "black"),
+    strip.text = element_text(face = "bold")
+  ) +
+  scale_fill_manual(values = c("Left" = "#66C2A5", "Right" = "#FC8D62"))
+
+print(p_sides)
+
+# Summary comparison table
+cat("\n\n=== SUMMARY: Comparing Left vs Right Results ===\n")
+summary_comparison <- tibble(
+  Test = c("Overall Chi-square p-value", "Cave vs Surface Fisher p-value"),
+  Left = c(left_chi$p.value, left_fisher_cs$p.value),
+  Right = c(right_chi$p.value, right_fisher_cs$p.value)
+)
+print(summary_comparison)
+```
+
+
+# cave vs surface comparison in frequency of fusions 
+```{r}
+library(ggplot2)
+library(tidyverse)
+
+# Create a simple fused/not fused variable for each fish
+# Fish is "Fused" if EITHER left OR right has fusion
+fusion_simple <- final_compiled %>%
+  mutate(
+    has_fusion = case_when(
+      !is.na(Left_Simple_Fusion_Category) | !is.na(Right_Simple_Fusion_Category) ~ "Fused",
+      TRUE ~ "Not Fused"
+    ),
+    group = ifelse(population %in% c("Pachon", "Tinaja", "Molino"), "Cave", "Surface")
+  )
+
+# Count by population
+pop_fusion_counts <- fusion_simple %>%
+  group_by(population, has_fusion) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  group_by(population) %>%
+  mutate(
+    total = sum(count),
+    proportion = count / total * 100
+  ) %>%
+  filter(has_fusion == "Fused")
+
+# Add confidence intervals
+pop_fusion_counts <- pop_fusion_counts %>%
+  mutate(
+    ci = map2(count, total, ~binom.test(.x, .y, conf.level = 0.95)$conf.int),
+    ci_lower = map_dbl(ci, 1) * 100,
+    ci_upper = map_dbl(ci, 2) * 100
+  ) %>%
+  select(-ci)
+
+# All four populations
+caves_fusionfreq <- ggplot(pop_fusion_counts, aes(x = population, y = proportion, fill = population)) +
+  geom_bar(stat = "identity", color = "black", width = 0.7) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                width = 0.2, linewidth = 0.7) +
+  geom_text(aes(label = paste0(count, "/", total)), 
+            vjust = -1.5, size = 3.5) +
+  labs(
+    title = "Frequency of Fusion by Population",
+    x = "Population",
+    y = "Percentage with Fusion (%)",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.margin = margin(10, 10, 10, 10)  # Add margin around plot
+  ) +
+  scale_fill_brewer(palette = "Set2") +
+  scale_y_continuous(limits = c(0, 110), expand = c(0, 0))  # Extended to 110%
+
+print(caves_fusionfreq)
+
+
+pdf("/Users/russ/Desktop/caves_fusionfreq.pdf", width = 5, height = 10)
+print(caves_fusionfreq)
+dev.off()
+
+#same thing as above but getting the p values and removing the surface bar graph part 
+# Filter to only cave populations
+cave_fusion_counts <- pop_fusion_counts %>%
+  filter(population %in% c("Pachon", "Tinaja", "Molino"))
+
+# Statistical test for cave populations only
+cave_only_data <- fusion_simple %>%
+  filter(population %in% c("Pachon", "Tinaja", "Molino"))
+
+cave_contingency <- cave_only_data %>%
+  group_by(population, has_fusion) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = has_fusion, values_from = count, values_fill = 0)
+
+cave_matrix <- cave_contingency %>%
+  column_to_rownames("population") %>%
+  as.matrix()
+
+chi_test_caves <- chisq.test(cave_matrix)
+
+# Plot only cave populations with chi-square test
+onlycave_fusionfreq<-ggplot(cave_fusion_counts, aes(x = population, y = proportion, fill = population)) +
+  geom_bar(stat = "identity", color = "black", width = 0.7) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                width = 0.2, linewidth = 0.7) +
+  geom_text(aes(label = paste0(count, "/", total)), 
+            vjust = -1.5, size = 3.5) +
+  labs(
+    title = "Frequency of Fusion by Cave Population",
+    subtitle = paste0("Chi-square test: χ² = ", round(chi_test_caves$statistic, 2), 
+                     ", p = ", format.pval(chi_test_caves$p.value, digits = 3)),
+    x = "Cave Population",
+    y = "Percentage with Fusion (%)",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.margin = margin(10, 10, 10, 10)
+  ) +
+  scale_fill_brewer(palette = "Set2") +
+  scale_y_continuous(limits = c(0, 110), expand = c(0, 0))
+
+pdf("/Users/russ/Desktop/onlycave_fusionfreq.pdf", width = 5, height = 10)
+print(onlycave_fusionfreq)
+dev.off()
+
+
+
+#post hoc for above since the p value was significant 
+# Post-hoc pairwise comparisons between cave populations
+cave_populations <- c("Pachon", "Tinaja", "Molino")
+
+cave_pairwise <- combn(cave_populations, 2, function(pair) {
+  pop1_data <- cave_contingency %>% filter(population == pair[1])
+  pop2_data <- cave_contingency %>% filter(population == pair[2])
+  
+  ct <- rbind(
+    c(pop1_data$Fused, pop1_data$`Not Fused`),
+    c(pop2_data$Fused, pop2_data$`Not Fused`)
+  )
+  
+  test <- fisher.test(ct)
+  tibble(
+    comparison = paste(pair[1], "vs", pair[2]),
+    odds_ratio = test$estimate,
+    p_value = test$p.value,
+    ci_lower = test$conf.int[1],
+    ci_upper = test$conf.int[2]
+  )
+}, simplify = FALSE) %>% bind_rows()
+
+# Add Bonferroni correction for multiple comparisons
+cave_pairwise <- cave_pairwise %>%
+  mutate(
+    p_adjusted = p.adjust(p_value, method = "bonferroni"),
+    significant_unadjusted = p_value < 0.05,
+    significant_adjusted = p_adjusted < 0.05
+  )
+
+cat("=== Post-hoc pairwise comparisons (Fisher's exact test) ===\n")
+print(cave_pairwise)
+
+cat("\n--- Significant differences (Bonferroni-adjusted) ---\n")
+significant_pairs <- cave_pairwise %>% 
+  filter(significant_adjusted) %>%
+  arrange(p_adjusted)
+
+if(nrow(significant_pairs) > 0) {
+  print(significant_pairs)
+} else {
+  cat("No significant pairwise differences after Bonferroni correction.\n")
+}
+
+```
+
+
+```{r}
+# Count by cave vs surface
+group_fusion_counts <- fusion_simple %>%
+  group_by(group, has_fusion) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  group_by(group) %>%
+  mutate(
+    total = sum(count),
+    proportion = count / total * 100
+  ) %>%
+  filter(has_fusion == "Fused")
+
+# Add confidence intervals
+group_fusion_counts <- group_fusion_counts %>%
+  mutate(
+    ci = map2(count, total, ~binom.test(.x, .y, conf.level = 0.95)$conf.int),
+    ci_lower = map_dbl(ci, 1) * 100,
+    ci_upper = map_dbl(ci, 2) * 100
+  ) %>%
+  select(-ci)
+
+# Statistical test
+cave_data <- fusion_simple %>% filter(group == "Cave")
+surface_data <- fusion_simple %>% filter(group == "Surface")
+
+cave_fused <- sum(cave_data$has_fusion == "Fused")
+cave_total <- nrow(cave_data)
+surface_fused <- sum(surface_data$has_fusion == "Fused")
+surface_total <- nrow(surface_data)
+
+ct <- rbind(
+  c(cave_fused, cave_total - cave_fused),
+  c(surface_fused, surface_total - surface_fused)
+)
+
+fisher_test <- fisher.test(ct)
+
+# Cave vs Surface
+allcave_fusionfreq <- ggplot(group_fusion_counts, aes(x = group, y = proportion, fill = group)) +
+  geom_bar(stat = "identity", color = "black", width = 0.6) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                width = 0.2, linewidth = 0.8) +
+  geom_text(aes(label = paste0(count, "/", total)), 
+            vjust = -1.5, size = 4) +
+  labs(
+    title = "Frequency of Fusion: Cave vs Surface",
+    subtitle = paste0("Fisher's exact test: p = ", format.pval(fisher_test$p.value, digits = 3)),
+    x = "Group",
+    y = "Percentage with Fusion (%)",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold")
+  ) +
+  scale_fill_manual(values = c("Cave" = "#E69F00", "Surface" = "#56B4E9")) +
+  scale_y_continuous(limits = c(0, 100), expand = c(0, 2))
+
+print(allcave_fusionfreq)
+
+
+pdf("/Users/russ/Desktop/allcave_fusionfreq.pdf", width = 5, height = 10)
+print(allcave_fusionfreq)
+dev.off()
+
+```
+
+
+```{r}
+#grouping together all the caves to compare to the surface 
+#histogram of frequency of fusion from all caves to surface then additionally across each cave
+
+library(tidyverse)
+library(ggpubr) 
+
+#convert to binary fusion status
+fusion_data <- final_compiled %>%
+  pivot_longer(
+    cols = c(Left_Simple_Fusion_Category, Right_Simple_Fusion_Category),
+    names_to = "side",
+    values_to = "fusion_status"
+  ) %>%
+  mutate(
+    fusion_binary = ifelse(is.na(fusion_status), "Unfused", "Fused"),
+    fusion_numeric = ifelse(is.na(fusion_status), 0, 1)  # 0 = unfused, 1 = fused
+  )
+
+# Calculate proportions by population with confidence intervals
+pop_proportions <- fusion_data %>%
+  group_by(population) %>%
+  summarise(
+    n_total = n(),
+    n_fused = sum(fusion_numeric),
+    prop_fused = n_fused / n_total,
+    .groups = "drop"
+  )
+
+# Add confidence intervals using map
+pop_proportions <- pop_proportions %>%
+  mutate(
+    ci = map2(n_fused, n_total, ~binom.test(.x, .y, conf.level = 0.95)$conf.int),
+    ci_lower = map_dbl(ci, 1),
+    ci_upper = map_dbl(ci, 2)
+  ) %>%
+  select(-ci)
+
+print("Fusion proportions by population:")
+print(pop_proportions)
+
+# Statistical test across all populations
+fusion_counts_pop <- fusion_data %>%
+  group_by(population, fusion_binary) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_binary, values_from = count, values_fill = 0)
+
+fusion_matrix_pop <- fusion_counts_pop %>%
+  column_to_rownames("population") %>%
+  as.matrix()
+
+chi_test_pop <- chisq.test(fusion_matrix_pop)
+
+cat("\n=== Chi-square test across all populations ===\n")
+print(chi_test_pop)
+
+#Individual populations with error bars
+freq_fusion_allpops <- ggplot(pop_proportions, aes(x = population, y = prop_fused, fill = population)) +
+  geom_bar(stat = "identity", color = "black", width = 0.7) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                width = 0.3, linewidth = 0.7) +
+  geom_text(aes(label = paste0(n_fused, "/", n_total)), 
+            vjust = -1.5, size = 3.5) +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0.05)) +
+  labs(
+    title = "Frequency of Bone Fusion by Population",
+    subtitle = paste0("Chi-square test: χ² = ", round(chi_test_pop$statistic, 2), 
+                     ", p = ", format.pval(chi_test_pop$p.value, digits = 3)),
+    x = "Population",
+    y = "Proportion Fused",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  scale_fill_brewer(palette = "Set2")
+
+print(freq_fusion_allpops)
+
+# Prepare data for Cave vs Surface
+cave_surface_data <- fusion_data %>%
+  mutate(group = ifelse(population %in% c("Pachon", "Tinaja", "Molino"), "Cave", "Surface"))
+
+# Calculate proportions by group with confidence intervals
+group_proportions <- cave_surface_data %>%
+  group_by(group) %>%
+  summarise(
+    n_total = n(),
+    n_fused = sum(fusion_numeric),
+    prop_fused = n_fused / n_total,
+    .groups = "drop"
+  )
+
+# Add confidence intervals using map
+group_proportions <- group_proportions %>%
+  mutate(
+    ci = map2(n_fused, n_total, ~binom.test(.x, .y, conf.level = 0.95)$conf.int),
+    ci_lower = map_dbl(ci, 1),
+    ci_upper = map_dbl(ci, 2)
+  ) %>%
+  select(-ci)
+
+print("\nFusion proportions Cave vs Surface:")
+print(group_proportions)
+
+# Statistical test Cave vs Surface
+fusion_counts_group <- cave_surface_data %>%
+  group_by(group, fusion_binary) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_binary, values_from = count, values_fill = 0)
+
+fusion_matrix_group <- fusion_counts_group %>%
+  column_to_rownames("group") %>%
+  as.matrix()
+
+chi_test_group <- chisq.test(fusion_matrix_group)
+fisher_test_group <- fisher.test(fusion_matrix_group)
+
+cat("\n=== Chi-square test Cave vs Surface ===\n")
+print(chi_test_group)
+cat("\n=== Fisher's exact test Cave vs Surface ===\n")
+print(fisher_test_group)
+
+# Cave vs Surface with error bars
+allcave_fusfreq_vssurf <- ggplot(group_proportions, aes(x = group, y = prop_fused, fill = group)) +
+  geom_bar(stat = "identity", color = "black", width = 0.6) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                width = 0.2, linewidth = 0.8) +
+  geom_text(aes(label = paste0(n_fused, "/", n_total)), 
+            vjust = -1.5, size = 4) +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0.05)) +
+  labs(
+    title = "Frequency of Bone Fusion: Cave vs Surface",
+    subtitle = paste0("Fisher's exact test: OR = ", round(fisher_test_group$estimate, 2), 
+                     ", p = ", format.pval(fisher_test_group$p.value, digits = 3)),
+    x = "Group",
+    y = "Proportion Fused",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold")
+  ) +
+  scale_fill_manual(values = c("Cave" = "#E69F00", "Surface" = "#56B4E9"))
+
+print(allcave_fusfreq_vssurf)
+
+# Combined plot
+library(patchwork)
+combined_plot <- freq_fusion_allpops / allcave_fusfreq_vssurf + 
+  plot_annotation(
+    title = "Bone Fusion Analysis in Astyanax mexicanus",
+    theme = theme(plot.title = element_text(size = 14, face = "bold"))
+  )
+
+print(combined_plot)
+
+# Pairwise comparisons between populations
+cat("\n=== Pairwise comparisons (Fisher's exact test) ===\n")
+populations <- unique(fusion_data$population)
+pairwise_results <- combn(populations, 2, function(pair) {
+  pop1_data <- fusion_counts_pop %>% filter(population == pair[1])
+  pop2_data <- fusion_counts_pop %>% filter(population == pair[2])
+  
+  ct <- rbind(
+    c(pop1_data$Fused, pop1_data$Unfused),
+    c(pop2_data$Fused, pop2_data$Unfused)
+  )
+  
+  test <- fisher.test(ct)
+  tibble(
+    comparison = paste(pair[1], "vs", pair[2]),
+    odds_ratio = test$estimate,
+    p_value = test$p.value,
+    ci_lower = test$conf.int[1],
+    ci_upper = test$conf.int[2],
+    significant = p_value < 0.05
+  )
+}, simplify = FALSE) %>% bind_rows()
+
+print(pairwise_results)
+
+
+
+```
+
+
+#heatmap and characterization types for each fusion
+```{r}
+#comparing the types of fusions in the caves vs surface 
+#heatmap with frequency or percentage of the types of characterization of fusions 
+
+library(tidyverse)
+library(viridis)
+
+# Prepare data with both characterization columns
+fusion_char_data <- final_compiled %>%
+  select(population, Left_Characterization, Right_Characterization) %>%
+  pivot_longer(
+    cols = c(Left_Characterization, Right_Characterization),
+    names_to = "side",
+    values_to = "characterization"
+  ) %>%
+  mutate(
+    side = str_remove(side, "_Characterization"),
+    # Convert to character first, then handle NAs
+    characterization = as.character(characterization),
+    characterization = if_else(is.na(characterization) | characterization == "", 
+                               "Unfused", 
+                               characterization)
+  )
+
+# Count occurrences
+fusion_counts <- fusion_char_data %>%
+  group_by(population, side, characterization) %>%
+  summarise(count = n(), .groups = "drop")
+
+# Calculate proportions within each population-side combination
+fusion_proportions <- fusion_counts %>%
+  group_by(population, side) %>%
+  mutate(
+    total = sum(count),
+    proportion = count / total
+  ) %>%
+  ungroup()
+
+print("Fusion characterization counts:")
+print(fusion_counts)
+
+print("\nFusion characterization proportions:")
+print(fusion_proportions)
+
+# Heatmap with counts
+heatmap_allcharacterizations <- ggplot(fusion_counts, aes(x = population, y = characterization, fill = count)) +
+  geom_tile(color = "white", linewidth = 0.5) +
+  geom_text(aes(label = count), color = "white", size = 4, fontface = "bold") +
+  facet_wrap(~side, ncol = 2) +
+  scale_fill_viridis(option = "plasma", name = "Count") +
+  labs(
+    title = "Fusion Characterization by Population and Side",
+    subtitle = "Counts of each fusion type",
+    x = "Population",
+    y = "Fusion Characterization"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text = element_text(face = "bold", size = 12),
+    strip.background = element_rect(fill = "gray90", color = "black"),
+    panel.grid = element_blank()
+  )
+
+print(heatmap_allcharacterizations)
+
+
+
+#making the above heatmap numerical for the y axis 
+# ensure characterization is ordered numerically
+fusion_counts <- fusion_counts %>%
+  mutate(characterization = factor(characterization, 
+                                   levels = sort(as.numeric(unique(characterization)))))
+
+# create plot
+heatmap_allcharacterizations <- ggplot(fusion_counts, aes(x = population, y = characterization, fill = count)) +
+  geom_tile(color = "white", linewidth = 0.5) +
+  geom_text(aes(label = count), color = "white", size = 4, fontface = "bold") +
+  facet_wrap(~side, ncol = 2) +
+  scale_fill_viridis(option = "plasma", name = "Count") +
+  labs(
+    title = "Fusion Characterization by Population and Side",
+    subtitle = "Counts of each fusion type",
+    x = "Population",
+    y = "Fusion Characterization"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text = element_text(face = "bold", size = 12),
+    strip.background = element_rect(fill = "gray90", color = "black"),
+    panel.grid = element_blank()
+  )
+print(heatmap_allcharacterizations)
+
+pdf("/Users/russ/Desktop/heatmap_allcharacterizations.pdf", width = 5, height = 5)
+print(heatmap_allcharacterizations)
+dev.off()
+
+
+
+# Summary table
+summary_table <- fusion_proportions %>%
+  select(population, side, characterization, count, proportion) %>%
+  arrange(population, side, desc(count))
+
+print("\nSummary table:")
+print(summary_table)
+
+
+
+```
+
+asymmetry stats and graphs
+```{r}
+#comparing asymmetry in each population 
+#add in statistical significance and error bars 
+#histograms of frequency of asymmetry for all cave vs surface and each cave 
+
+library(tidyverse)
+
+# Calculate asymmetry for each individual
+asymmetry_data <- final_compiled %>%
+  mutate(
+    # Convert to binary: 1 = fused, 0 = unfused
+    left_fused = ifelse(is.na(Left_Simple_Fusion_Category), 0, 1),
+    right_fused = ifelse(is.na(Right_Simple_Fusion_Category), 0, 1),
+    # Asymmetry: symmetric (both same) vs asymmetric (different)
+    asymmetry_status = case_when(
+      left_fused == right_fused ~ "Symmetric",
+      TRUE ~ "Asymmetric"
+    ),
+    # Type of asymmetry
+    asymmetry_type = case_when(
+      left_fused == 1 & right_fused == 1 ~ "Both Fused",
+      left_fused == 0 & right_fused == 0 ~ "Both Unfused",
+      left_fused == 1 & right_fused == 0 ~ "Left Only",
+      left_fused == 0 & right_fused == 1 ~ "Right Only"
+    )
+  )
+
+# Prepare data with cave vs surface grouping
+asymmetry_plot_data <- asymmetry_data %>%
+  mutate(group = ifelse(population %in% c("Pachon", "Tinaja", "Molino"), "Cave", "Surface"))
+
+# Calculate proportions
+asymmetry_proportions <- asymmetry_plot_data %>%
+  group_by(group, fusion_symmetry) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  group_by(group) %>%
+  mutate(
+    total = sum(count),
+    proportion = count / total * 100
+  )
+
+# Filter to only show Asymmetric cases and add confidence intervals
+asymmetry_only <- asymmetry_proportions %>%
+  filter(fusion_symmetry == "Asymmetric") %>%
+  mutate(
+    ci = map2(count, total, ~binom.test(.x, .y, conf.level = 0.95)$conf.int),
+    ci_lower = map_dbl(ci, 1) * 100,  # Convert to percentage
+    ci_upper = map_dbl(ci, 2) * 100
+  ) %>%
+  select(-ci)
+
+# Statistical test between Cave and Surface
+cave_data <- asymmetry_plot_data %>% filter(group == "Cave")
+surface_data <- asymmetry_plot_data %>% filter(group == "Surface")
+
+cave_asym <- sum(cave_data$fusion_symmetry == "Asymmetric")
+cave_total <- nrow(cave_data)
+surface_asym <- sum(surface_data$fusion_symmetry == "Asymmetric")
+surface_total <- nrow(surface_data)
+
+ct <- rbind(
+  c(cave_asym, cave_total - cave_asym),
+  c(surface_asym, surface_total - surface_asym)
+)
+
+fisher_test <- fisher.test(ct)
+
+# Plot with error bars and p-value
+asymmetry_allcave<-ggplot(asymmetry_only, aes(x = group, y = proportion, fill = group)) +
+  geom_bar(stat = "identity", color = "black", width = 0.7) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                width = 0.2, linewidth = 0.8) +
+  geom_text(aes(label = paste0(count, "/", total)), 
+            vjust = -2, size = 4) +
+  labs(
+    title = "Asymmetric Fusion: Cave vs Surface",
+    subtitle = paste0("Fisher's exact test: p = ", format.pval(fisher_test$p.value, digits = 3)),
+    x = "Group",
+    y = "Percentage Asymmetric (%)",
+    fill = "Group",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  scale_fill_manual(values = c("Cave" = "#E69F00", "Surface" = "#56B4E9")) +
+  scale_y_continuous(limits = c(0, 100), expand = c(0, 2)) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold")
+  )
+
+
+pdf("/Users/russ/Desktop/asymmetry_allcave.pdf", width = 5, height = 10)
+print(asymmetry_allcave)
+dev.off()
+
+
+
+#same thing as above but only between the cave without surface now 
+
+# Filter to only Cave populations and Asymmetric cases
+caves_asymmetry <- asymmetry_plot_data %>%
+  filter(group == "Cave") %>%
+  group_by(population, fusion_symmetry) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  group_by(population) %>%
+  mutate(
+    total = sum(count),
+    proportion = count / total * 100
+  ) %>%
+  filter(fusion_symmetry == "Asymmetric") %>%
+  mutate(
+    ci = map2(count, total, ~binom.test(.x, .y, conf.level = 0.95)$conf.int),
+    ci_lower = map_dbl(ci, 1) * 100,
+    ci_upper = map_dbl(ci, 2) * 100
+  ) %>%
+  select(-ci)
+
+# Statistical test across three cave populations
+cave_populations <- c("Pachon", "Tinaja", "Molino")
+cave_asymmetry_counts <- asymmetry_plot_data %>%
+  filter(population %in% cave_populations) %>%
+  group_by(population, fusion_symmetry) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = fusion_symmetry, values_from = count, values_fill = 0)
+
+cave_matrix <- cave_asymmetry_counts %>%
+  column_to_rownames("population") %>%
+  as.matrix()
+
+chi_test_caves <- chisq.test(cave_matrix)
+
+# Plot
+justcaves_asym<-ggplot(caves_asymmetry, aes(x = population, y = proportion, fill = population)) +
+  geom_bar(stat = "identity", color = "black", width = 0.7) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), 
+                width = 0.2, linewidth = 0.8) +
+  geom_text(aes(label = paste0(count, "/", total)), 
+            vjust = -2, size = 4) +
+  labs(
+    title = "Asymmetric Fusion: Cave Populations",
+    subtitle = paste0("Chi-square test: χ² = ", round(chi_test_caves$statistic, 2), 
+                     ", p = ", format.pval(chi_test_caves$p.value, digits = 3)),
+    x = "Cave Population",
+    y = "Percentage Asymmetric (%)",
+    fill = "Population",
+    caption = "Error bars = 95% CI"
+  ) +
+  theme_classic(base_size = 12) +
+  scale_fill_brewer(palette = "Set2") +
+  scale_y_continuous(limits = c(0, 100), expand = c(0, 2)) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold")
+  )
+
+
+pdf("/Users/russ/Desktop/justcaves_asym.pdf", width = 5, height = 10)
+print(justcaves_asym)
+dev.off()
+
+
+
+#post hoc of above
+print(cave_asymmetry_counts_full)
+
+# issue is that fusion_symmetry doesn't contain "Symmetric"
+print(unique(asymmetry_plot_data$fusion_symmetry))
+
+# create a contingency table using the actual column name
+cave_asymmetry_counts_full <- asymmetry_data %>%
+  filter(population %in% c("Pachon", "Tinaja", "Molino")) %>%
+  group_by(population, asymmetry_status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = asymmetry_status, values_from = count, values_fill = 0)
+
+print(cave_asymmetry_counts_full)
+
+# Post-hoc pairwise comparisons for asymmetry between cave populations
+cave_populations <- c("Pachon", "Tinaja", "Molino")
+
+cave_asym_pairwise <- combn(cave_populations, 2, function(pair) {
+  pop1_data <- cave_asymmetry_counts_full %>% filter(population == pair[1])
+  pop2_data <- cave_asymmetry_counts_full %>% filter(population == pair[2])
+  
+  ct <- rbind(
+    c(pop1_data$Asymmetric, pop1_data$Symmetric),
+    c(pop2_data$Asymmetric, pop2_data$Symmetric)
+  )
+  
+  test <- fisher.test(ct)
+  tibble(
+    comparison = paste(pair[1], "vs", pair[2]),
+    odds_ratio = test$estimate,
+    p_value = test$p.value,
+    ci_lower = test$conf.int[1],
+    ci_upper = test$conf.int[2]
+  )
+}, simplify = FALSE) %>% bind_rows()
+
+# Add Bonferroni correction
+cave_asym_pairwise <- cave_asym_pairwise %>%
+  mutate(
+    p_adjusted = p.adjust(p_value, method = "bonferroni"),
+    significant_unadjusted = p_value < 0.05,
+    significant_adjusted = p_adjusted < 0.05
+  )
+
+print(cave_asym_pairwise)
+
+
+
+#now with the types of fusion and indicating which side its happening on 
+# Count asymmetry types by population
+asymmetry_type_counts <- asymmetry_data %>%
+  group_by(population, asymmetry_type) %>%
+  summarise(count = n(), .groups = "drop")
+
+# Stacked bar plot
+asym_type<-ggplot(asymmetry_type_counts, aes(x = population, y = count, fill = asymmetry_type)) +
+  geom_bar(stat = "identity", color = "black", linewidth = 0.3) +
+  geom_text(aes(label = count), position = position_stack(vjust = 0.5), 
+            size = 3.5, color = "white", fontface = "bold") +
+  labs(
+    title = "Fusion Asymmetry Types by Population",
+    x = "Population",
+    y = "Count",
+    fill = "Fusion Pattern"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  scale_fill_brewer(palette = "Set1")
+
+
+pdf("/Users/russ/Desktop/asym_type.pdf", width = 5, height = 10)
+print(asym_type)
+dev.off()
+
+
+```
+
